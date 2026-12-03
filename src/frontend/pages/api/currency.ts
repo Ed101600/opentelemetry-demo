@@ -17,7 +17,7 @@ const handler = async ({ method }: NextApiRequest, res: NextApiResponse<TRespons
     }
 
     default: {
-      return res.status(405).send('');
+      return res.status(405);
     }
   }
 };

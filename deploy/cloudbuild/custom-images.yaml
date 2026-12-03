@@ -1,0 +1,34 @@
+# Build and publish the branch-specific images used by the AstronomyShop chart.
+# Cloud Build receives the repository prefix and immutable commit tag from Jenkins.
+timeout: 1800s
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args:
+      - build
+      - --file=src/frontend/Dockerfile
+      - --tag=${_IMAGE_REPOSITORY}:${_IMAGE_TAG}-frontend
+      - .
+  - name: gcr.io/cloud-builders/docker
+    args:
+      - build
+      - --file=src/product-reviews/Dockerfile
+      - --tag=${_IMAGE_REPOSITORY}:${_IMAGE_TAG}-product-reviews
+      - .
+  - name: gcr.io/cloud-builders/docker
+    args:
+      - build
+      - --file=src/llm/Dockerfile
+      - --tag=${_IMAGE_REPOSITORY}:${_IMAGE_TAG}-llm
+      - .
+  - name: gcr.io/cloud-builders/docker
+    args:
+      - push
+      - ${_IMAGE_REPOSITORY}:${_IMAGE_TAG}-frontend
+  - name: gcr.io/cloud-builders/docker
+    args:
+      - push
+      - ${_IMAGE_REPOSITORY}:${_IMAGE_TAG}-product-reviews
+  - name: gcr.io/cloud-builders/docker
+    args:
+      - push
+      - ${_IMAGE_REPOSITORY}:${_IMAGE_TAG}-llm

@@ -1,0 +1,20 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: astronomyshop-rum-ingress
+  annotations:
+    kubernetes.io/ingress.class: gce
+    kubernetes.io/ingress.global-static-ip-name: wb-gke-astronomy01-ip
+    networking.gke.io/managed-certificates: astronomyshop-rum-cert
+spec:
+  rules:
+    - host: 35-201-70-33.nip.io
+      http:
+        paths:
+          - path: /*
+            pathType: ImplementationSpecific
+            backend:
+              service:
+                name: frontend-proxy
+                port:
+                  number: 8080

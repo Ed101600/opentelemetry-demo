@@ -1,11 +1,10 @@
 // Copyright The OpenTelemetry Authors
 // SPDX-License-Identifier: Apache-2.0
 
-import { createContext, useCallback, useContext, useMemo, useState } from 'react';
+import { createContext, useCallback, useContext, useMemo, useState, useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import ApiGateway from '../gateways/Api.gateway';
 import SessionGateway from '../gateways/Session.gateway';
-import useClientValue from '../utils/hooks/useClientValue';
 
 const { currencyCode } = SessionGateway.getSession();
 
@@ -32,12 +31,14 @@ const CurrencyProvider = ({ children }: IProps) => {
     queryKey: ['currency'],
     queryFn: ApiGateway.getSupportedCurrencyList
   });
-  const sessionCurrency = useClientValue(() => currencyCode, '');
-  const [chosenCurrency, setChosenCurrency] = useState<string | null>(null);
-  const selectedCurrency = chosenCurrency ?? sessionCurrency;
+  const [selectedCurrency, setSelectedCurrency] = useState<string>('');
+
+  useEffect(() => {
+    setSelectedCurrency(currencyCode);
+  }, []);
 
   const onSelectCurrency = useCallback((currencyCode: string) => {
-    setChosenCurrency(currencyCode);
+    setSelectedCurrency(currencyCode);
     SessionGateway.setSessionValue('currencyCode', currencyCode);
   }, []);
 

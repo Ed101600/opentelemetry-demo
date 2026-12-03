@@ -1,0 +1,58 @@
+# AstronomyShop wrapper defaults layered over the upstream OpenTelemetry Demo chart.
+astronomyshop:
+  # Jenkins replaces these with the target Artifact Registry and commit tag.
+  image:
+    repository: ghcr.io/open-telemetry/demo
+    tag: "3.1.0"
+  customServices:
+    product-reviews:
+      enabled: true
+      imageSuffix: product-reviews
+      service:
+        port: 3550
+      env:
+        - name: PRODUCT_REVIEWS_PORT
+          value: "3550"
+        - name: OTEL_PYTHON_LOG_CORRELATION
+          value: "true"
+        - name: OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT
+          value: "true"
+        - name: PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION
+          value: python
+        - name: OTEL_EXPORTER_OTLP_ENDPOINT
+          value: http://$(OTEL_COLLECTOR_NAME):4318
+        - name: DB_CONNECTION_STRING
+          value: host=astronomy-db user=astronomy_user password=astronomy_password dbname=astronomy_db
+        - name: LLM_HOST
+          value: llm
+        - name: LLM_PORT
+          value: "8000"
+        - name: LLM_BASE_URL
+          value: http://llm:8000/v1
+        - name: OPENAI_API_KEY
+          value: dummy
+        - name: LLM_MODEL
+          value: astronomy-llm
+        - name: PRODUCT_CATALOG_ADDR
+          value: product-catalog:8080
+        - name: FLAGD_HOST
+          value: flagd
+        - name: FLAGD_PORT
+          value: "8013"
+    llm:
+      enabled: true
+      imageSuffix: llm
+      service:
+        port: 8000
+      env:
+        - name: FLAGD_HOST
+          value: flagd
+        - name: FLAGD_PORT
+          value: "8013"
+
+demo:
+  components:
+    frontend:
+      envOverrides:
+        - name: PRODUCT_REVIEWS_ADDR
+          value: product-reviews:3550

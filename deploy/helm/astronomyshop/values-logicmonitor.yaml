@@ -1,0 +1,82 @@
+demo:
+  opentelemetry-collector:
+    config:
+      processors:
+        resource/logicmonitor_identity:
+          attributes:
+            - action: upsert
+              key: service.namespace
+              value: ${env:LOGICMONITOR_PORTAL_NAME}-astronomy
+        resource/logicmonitor_k8s_resource:
+          attributes:
+            - action: upsert
+              key: resource.type
+              value: kubernetes-pod
+            - action: upsert
+              key: host.name
+              from_attribute: k8s.pod.name
+        transform:
+          error_mode: ignore
+          trace_statements:
+            - context: span
+              statements:
+                - 'replace_pattern(name, "\\?.*", "")'
+                - 'replace_match(name, "GET /api/products/*", "GET /api/products/{productId}")'
+      exporters:
+        logicmonitor:
+          endpoint: https://${env:LOGICMONITOR_PORTAL_NAME}.logicmonitor.com/rest
+          api_token:
+            access_id: ${env:LOGICMONITOR_ACCESS_ID}
+            access_key: ${env:LOGICMONITOR_ACCESS_KEY}
+          logs:
+            resource_mapping_op: OR
+        otlphttp/logicmonitor:
+          metrics_endpoint: https://${env:LOGICMONITOR_PORTAL_NAME}.logicmonitor.com/rest/api/v1/metrics
+          headers:
+            Authorization: Bearer ${env:LOGICMONITOR_BEARER_TOKEN}
+      service:
+        # Receiver lists, extensions, and telemetry remain inherited from the
+        # pinned demo/collector charts. Their annotation discovery covers the
+        # frontend-proxy HTTP check, image-provider NGINX, PostgreSQL, and Valkey.
+        pipelines:
+          logs:
+            exporters:
+              - opensearch
+              - debug
+              - logicmonitor
+            processors:
+              - memory_limiter
+              - resource_detection
+              - resource
+              - transform/sanitize_logs
+              - resource/logicmonitor_identity
+              - resource/logicmonitor_k8s_resource
+              - batch
+          metrics:
+            exporters:
+              - otlp_http/prometheus
+              - debug
+              - otlphttp/logicmonitor
+            processors:
+              - memory_limiter
+              - resource_detection
+              - resource
+              - batch
+          traces:
+            exporters:
+              - otlp_grpc/jaeger
+              - debug
+              - span_metrics
+              - logicmonitor
+            processors:
+              - memory_limiter
+              - resource_detection
+              - resource
+              - transform/sanitize_spans
+              - gen_ai_normalizer
+              - transform/redact_sensitive_data
+              - redaction
+              - transform
+              - resource/logicmonitor_identity
+              - resource/logicmonitor_k8s_resource
+              - batch

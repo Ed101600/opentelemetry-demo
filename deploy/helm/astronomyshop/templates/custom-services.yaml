@@ -1,0 +1,71 @@
+{{- $image := .Values.astronomyshop.image -}}
+{{- range $name, $service := .Values.astronomyshop.customServices }}
+{{- if $service.enabled }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    app.kubernetes.io/name: {{ $name | quote }}
+    app.kubernetes.io/component: {{ $name | quote }}
+    app.kubernetes.io/instance: {{ $.Release.Name | quote }}
+    app.kubernetes.io/part-of: astronomyshop
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $name | quote }}
+      app.kubernetes.io/instance: {{ $.Release.Name | quote }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ $name | quote }}
+        app.kubernetes.io/component: {{ $name | quote }}
+        app.kubernetes.io/instance: {{ $.Release.Name | quote }}
+        app.kubernetes.io/part-of: astronomyshop
+    spec:
+      containers:
+        - name: {{ $name }}
+          image: {{ printf "%s:%s-%s" $image.repository $image.tag $service.imageSuffix | quote }}
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: service
+              containerPort: {{ $service.service.port }}
+              protocol: TCP
+          env:
+            - name: OTEL_SERVICE_NAME
+              value: {{ $name | quote }}
+            - name: OTEL_COLLECTOR_NAME
+              value: otel-collector
+            - name: OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE
+              value: cumulative
+            - name: OTEL_EXPORTER_OTLP_METRICS_DEFAULT_HISTOGRAM_AGGREGATION
+              value: explicit_bucket_histogram
+            - name: OTEL_RESOURCE_ATTRIBUTES
+              value: {{ printf "service.version=%s" $.Chart.AppVersion | quote }}
+            {{- with $service.env }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    app.kubernetes.io/name: {{ $name | quote }}
+    app.kubernetes.io/component: {{ $name | quote }}
+    app.kubernetes.io/instance: {{ $.Release.Name | quote }}
+    app.kubernetes.io/part-of: astronomyshop
+spec:
+  type: ClusterIP
+  ports:
+    - name: service
+      port: {{ $service.service.port }}
+      targetPort: service
+      protocol: TCP
+  selector:
+    app.kubernetes.io/name: {{ $name | quote }}
+    app.kubernetes.io/instance: {{ $.Release.Name | quote }}
+{{- end }}
+{{- end }}
