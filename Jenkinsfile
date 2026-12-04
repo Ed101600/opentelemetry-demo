@@ -81,40 +81,18 @@ pipeline {
             if (valuesFile) {
               helmValuesFiles << valuesFile
             }
-            def lmFields = [:]
+            def lmPortalName = null
             if (params.ENABLE_LOGICMONITOR) {
-              lmFields = [
-                portalName: targetConfig["${prefix}logicmonitorPortalName"] ?: targetConfig["${prefix}portalName"],
-                secretName: targetConfig["${prefix}logicmonitorSecretName"],
-                accessIdKey: targetConfig["${prefix}logicmonitorAccessIdSecretKey"],
-                accessKeyKey: targetConfig["${prefix}logicmonitorAccessKeySecretKey"],
-                bearerTokenKey: targetConfig["${prefix}logicmonitorBearerTokenSecretKey"]
-              ]
-              def missingLmFields = lmFields.findAll { key, value -> !value }.keySet()
-              if (missingLmFields) {
-                error("LogicMonitor is enabled, but environment '${params.DEPLOY_ENV}' is missing: ${missingLmFields.join(', ')} in deploy/environments.properties")
+              lmPortalName = targetConfig["${prefix}logicmonitorPortalName"] ?: targetConfig["${prefix}portalName"]
+              if (!lmPortalName) {
+                error("LogicMonitor is enabled, but environment '${params.DEPLOY_ENV}' is missing its portal name in deploy/environments.properties")
               }
-              if (!(lmFields.portalName ==~ /[a-z0-9]([-a-z0-9]*[a-z0-9])?/)) {
+              if (!(lmPortalName ==~ /[a-z0-9]([-a-z0-9]*[a-z0-9])?/)) {
                 error("${prefix}logicmonitorPortalName must be a portal name only, such as wbservices")
               }
-              if (!(lmFields.secretName ==~ /[a-z0-9]([-a-z0-9]*[a-z0-9])?/)) {
-                error("${prefix}logicmonitorSecretName must be a Kubernetes Secret name")
-              }
-              ['accessIdKey', 'accessKeyKey', 'bearerTokenKey'].each { keyName ->
-                if (!(lmFields[keyName] ==~ /[A-Za-z0-9._-]+/)) {
-                  error("${prefix}logicmonitor secret key '${keyName}' contains unsupported characters")
-                }
-              }
+              env.DEPLOY_LOGICMONITOR_PORTAL_NAME = lmPortalName
               helmValuesFiles << 'deploy/helm/astronomyshop/values-logicmonitor.yaml'
-              env.DEPLOY_LOGICMONITOR_SECRET_NAME = lmFields.secretName
-              env.DEPLOY_LOGICMONITOR_ACCESS_ID_KEY = lmFields.accessIdKey
-              env.DEPLOY_LOGICMONITOR_ACCESS_KEY_KEY = lmFields.accessKeyKey
-              env.DEPLOY_LOGICMONITOR_BEARER_TOKEN_KEY = lmFields.bearerTokenKey
-            } else {
-              env.DEPLOY_LOGICMONITOR_SECRET_NAME = ''
-              env.DEPLOY_LOGICMONITOR_ACCESS_ID_KEY = ''
-              env.DEPLOY_LOGICMONITOR_ACCESS_KEY_KEY = ''
-              env.DEPLOY_LOGICMONITOR_BEARER_TOKEN_KEY = ''
+              helmValuesFiles << 'deploy/helm/jenkins-logicmonitor-generated.yaml'
             }
 
             def indentBlock = { String source, String indentation ->
@@ -148,33 +126,12 @@ ${postgresSql}
             demo.flagd.json: |
 ${flagdJson}
 """
-            if (params.ENABLE_LOGICMONITOR) {
-              generatedValues += """  opentelemetry-collector:
-    extraEnvs:
-      - name: LOGICMONITOR_PORTAL_NAME
-        value: "${lmFields.portalName}"
-      - name: LOGICMONITOR_ACCESS_ID
-        valueFrom:
-          secretKeyRef:
-            name: "${lmFields.secretName}"
-            key: "${lmFields.accessIdKey}"
-      - name: LOGICMONITOR_ACCESS_KEY
-        valueFrom:
-          secretKeyRef:
-            name: "${lmFields.secretName}"
-            key: "${lmFields.accessKeyKey}"
-      - name: LOGICMONITOR_BEARER_TOKEN
-        valueFrom:
-          secretKeyRef:
-            name: "${lmFields.secretName}"
-            key: "${lmFields.bearerTokenKey}"
-"""
-            }
             env.DEPLOY_LOGICMONITOR_VALUES_FILE = 'deploy/helm/jenkins-generated.yaml'
             writeFile file: env.DEPLOY_LOGICMONITOR_VALUES_FILE, text: generatedValues
             helmValuesFiles << env.DEPLOY_LOGICMONITOR_VALUES_FILE
 
             env.DEPLOY_LOGICMONITOR_ENABLED = params.ENABLE_LOGICMONITOR.toString()
+            env.DEPLOY_LOGICMONITOR_PORTAL_NAME = params.ENABLE_LOGICMONITOR ? env.DEPLOY_LOGICMONITOR_PORTAL_NAME : ''
             env.DEPLOY_PROJECT_ID = requiredFields.projectId
             env.DEPLOY_CLUSTER_NAME = requiredFields.clusterName
             env.DEPLOY_LOCATION = requiredFields.location
@@ -214,26 +171,6 @@ ${flagdJson}
                 ;;
             esac
 
-            if [[ "$DEPLOY_LOGICMONITOR_ENABLED" == "true" ]]; then
-              kubectl get secret "$DEPLOY_LOGICMONITOR_SECRET_NAME" \
-                --namespace "$DEPLOY_NAMESPACE" >/dev/null
-
-              secret_keys="$(kubectl get secret "$DEPLOY_LOGICMONITOR_SECRET_NAME" \
-                --namespace "$DEPLOY_NAMESPACE" \
-                -o go-template='{{range $key, $value := .data}}{{printf "%s\n" $key}}{{end}}')"
-
-              for required_key in \
-                "$DEPLOY_LOGICMONITOR_ACCESS_ID_KEY" \
-                "$DEPLOY_LOGICMONITOR_ACCESS_KEY_KEY" \
-                "$DEPLOY_LOGICMONITOR_BEARER_TOKEN_KEY"; do
-                if ! printf '%s\n' "$secret_keys" | grep -Fqx -- "$required_key"; then
-                  echo "Required key '$required_key' is missing from Secret '$DEPLOY_LOGICMONITOR_SECRET_NAME' in namespace '$DEPLOY_NAMESPACE'" >&2
-                  exit 1
-                fi
-              done
-              echo "LogicMonitor Secret and required key names are present."
-            fi
-
             if [[ -n "$DEPLOY_INGRESS_NAME" ]]; then
               existing_ingress="$(kubectl get ingress "$DEPLOY_INGRESS_NAME" --namespace "$DEPLOY_NAMESPACE" --ignore-not-found -o name)"
             else
@@ -254,6 +191,79 @@ ${flagdJson}
               exit 1
             fi
           '''
+          script {
+            if (env.DEPLOY_LOGICMONITOR_ENABLED == 'true') {
+              def secretInventory = sh(
+                script: '''#!/usr/bin/env bash
+                  set -euo pipefail
+                  kubectl get secrets --namespace "$DEPLOY_NAMESPACE" \
+                    -o go-template='{{range .items}}{{.metadata.name}}={{range $key, $value := .data}}{{$key}},{{end}};{{end}}'
+                ''',
+                returnStdout: true
+              ).trim()
+
+              def roleAliases = [
+                accessId: ['accessid', 'logicmonitoraccessid', 'lmaccessid', 'apiaccessid'],
+                accessKey: ['accesskey', 'logicmonitoraccesskey', 'lmaccesskey', 'apiaccesskey'],
+                bearerToken: ['bearertoken', 'logicmonitorbearertoken', 'lmbearertoken', 'apitoken', 'logicmonitorapitoken']
+              ]
+              def candidates = secretInventory.split(';').findAll { it }.collect { entry ->
+                def parts = entry.split('=', 2)
+                def secretKeys = parts.size() > 1 ? parts[1].split(',').findAll { it } : []
+                def matchedKeys = [:]
+                roleAliases.each { role, aliases ->
+                  matchedKeys[role] = secretKeys.find { keyName ->
+                    def normalized = keyName.toLowerCase().replaceAll(/[^a-z0-9]/, '')
+                    aliases.contains(normalized)
+                  }
+                }
+                [name: parts[0], keys: matchedKeys]
+              }.findAll { candidate ->
+                roleAliases.keySet().every { role -> candidate.keys[role] }
+              }
+
+              if (candidates.size() != 1) {
+                def inventorySummary = secretInventory.split(';').findAll { it }.collect { entry ->
+                  def parts = entry.split('=', 2)
+                  "${parts[0]}: ${parts.size() > 1 ? parts[1].replaceAll(/,$/, '') : '(no data keys)'}"
+                }.join('; ')
+                def detail = candidates.isEmpty()
+                  ? 'No Secret contains recognizable access ID, access key, and bearer/API token keys.'
+                  : "Multiple Secrets match: ${candidates.collect { it.name }.join(', ')}. Keep one matching credential Secret in this namespace."
+                error("${detail} Namespace '${env.DEPLOY_NAMESPACE}'. Secret names and key names found: ${inventorySummary ?: '(none)'}")
+              }
+
+              def discovered = candidates[0]
+              env.DEPLOY_LOGICMONITOR_SECRET_NAME = discovered.name
+              env.DEPLOY_LOGICMONITOR_ACCESS_ID_KEY = discovered.keys.accessId
+              env.DEPLOY_LOGICMONITOR_ACCESS_KEY_KEY = discovered.keys.accessKey
+              env.DEPLOY_LOGICMONITOR_BEARER_TOKEN_KEY = discovered.keys.bearerToken
+
+              def logicMonitorValues = """demo:
+  opentelemetry-collector:
+    extraEnvs:
+      - name: LOGICMONITOR_PORTAL_NAME
+        value: \"${env.DEPLOY_LOGICMONITOR_PORTAL_NAME}\"
+      - name: LOGICMONITOR_ACCESS_ID
+        valueFrom:
+          secretKeyRef:
+            name: \"${discovered.name}\"
+            key: \"${discovered.keys.accessId}\"
+      - name: LOGICMONITOR_ACCESS_KEY
+        valueFrom:
+          secretKeyRef:
+            name: \"${discovered.name}\"
+            key: \"${discovered.keys.accessKey}\"
+      - name: LOGICMONITOR_BEARER_TOKEN
+        valueFrom:
+          secretKeyRef:
+            name: \"${discovered.name}\"
+            key: \"${discovered.keys.bearerToken}\"
+"""
+              writeFile file: 'deploy/helm/jenkins-logicmonitor-generated.yaml', text: logicMonitorValues
+              echo "Discovered LogicMonitor Secret '${discovered.name}' and matched its credential key names in namespace '${env.DEPLOY_NAMESPACE}'."
+            }
+          }
         }
       }
     }
@@ -354,7 +364,7 @@ ${flagdJson}
   post {
     always {
       dir('.') {
-        sh 'rm -f deploy/helm/jenkins-generated.yaml'
+        sh 'rm -f deploy/helm/jenkins-generated.yaml deploy/helm/jenkins-logicmonitor-generated.yaml'
       }
     }
   }
