@@ -1,5 +1,5 @@
 pipeline {
-  agent { label 'gcloud-helm' }
+  agent any
 
   options {
     disableConcurrentBuilds()
