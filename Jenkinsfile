@@ -74,6 +74,7 @@ pipeline {
             }
 
             env.DEPLOY_IMAGE_TAG = sh(script: 'git rev-parse --short=12 HEAD', returnStdout: true).trim()
+            env.CLOUDSDK_CONFIG = "${env.WORKSPACE}/.gcloud"
             env.DEPLOY_IMAGE_REPOSITORY = imageRepository
             env.DEPLOY_CLOUD_BUILD_REGION = cloudBuildRegion
 
@@ -148,11 +149,20 @@ ${flagdJson}
     stage('Check deployment prerequisites') {
       steps {
         dir('.') {
-          sh '''#!/usr/bin/env bash
+          withCredentials([file(credentialsId: 'gcp-jenkins-sa', variable: 'GCP_SERVICE_ACCOUNT_KEY')]) {
+            sh '''#!/usr/bin/env bash
             set -euo pipefail
 
             command -v gcloud >/dev/null || { echo "gcloud is required on this Jenkins agent" >&2; exit 1; }
             command -v kubectl >/dev/null || { echo "kubectl is required on this Jenkins agent" >&2; exit 1; }
+
+            export CLOUDSDK_CONFIG="$WORKSPACE/.gcloud"
+            mkdir -p "$CLOUDSDK_CONFIG"
+            gcloud auth activate-service-account \
+              --key-file="$GCP_SERVICE_ACCOUNT_KEY" \
+              --project="$DEPLOY_PROJECT_ID" \
+              --quiet
+            gcloud config set project "$DEPLOY_PROJECT_ID" --quiet
 
             case "$DEPLOY_CLUSTER_LOCATION_TYPE" in
               zone)
@@ -190,7 +200,8 @@ ${flagdJson}
               echo "No Ingress routes to frontend-proxy in namespace '$DEPLOY_NAMESPACE', and no ingressManifest is configured for '$DEPLOY_ENV'." >&2
               exit 1
             fi
-          '''
+            '''
+          }
           script {
             if (env.DEPLOY_LOGICMONITOR_ENABLED == 'true') {
               def secretInventory = sh(
@@ -288,17 +299,24 @@ ${flagdJson}
       }
       steps {
         dir('.') {
-          sh '''#!/usr/bin/env bash
+          withCredentials([file(credentialsId: 'gcp-jenkins-sa', variable: 'GCP_SERVICE_ACCOUNT_KEY')]) {
+            sh '''#!/usr/bin/env bash
             set -euo pipefail
 
             command -v gcloud >/dev/null || { echo "gcloud is required on this Jenkins agent" >&2; exit 1; }
+            export CLOUDSDK_CONFIG="$WORKSPACE/.gcloud"
+            gcloud auth activate-service-account \
+              --key-file="$GCP_SERVICE_ACCOUNT_KEY" \
+              --project="$DEPLOY_PROJECT_ID" \
+              --quiet
             gcloud builds submit \
               --project "$DEPLOY_PROJECT_ID" \
               --region "$DEPLOY_CLOUD_BUILD_REGION" \
               --config deploy/cloudbuild/custom-images.yaml \
               --substitutions="_IMAGE_REPOSITORY=$DEPLOY_IMAGE_REPOSITORY,_IMAGE_TAG=$DEPLOY_IMAGE_TAG" \
               .
-          '''
+            '''
+          }
         }
       }
     }
@@ -365,6 +383,7 @@ ${flagdJson}
     always {
       dir('.') {
         sh 'rm -f deploy/helm/jenkins-generated.yaml deploy/helm/jenkins-logicmonitor-generated.yaml'
+        sh 'rm -rf "$WORKSPACE/.gcloud"'
       }
     }
   }
