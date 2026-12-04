@@ -19,7 +19,7 @@ pipeline {
   stages {
     stage('Resolve environment') {
       steps {
-        dir('AstronomyShop') {
+        dir('.') {
           script {
             def targetConfig = [:]
             readFile('deploy/environments.properties').readLines().each { rawLine ->
@@ -190,7 +190,7 @@ ${flagdJson}
 
     stage('Check deployment prerequisites') {
       steps {
-        dir('AstronomyShop') {
+        dir('.') {
           sh '''#!/usr/bin/env bash
             set -euo pipefail
 
@@ -277,7 +277,7 @@ ${flagdJson}
         not { expression { params.DRY_RUN } }
       }
       steps {
-        dir('AstronomyShop') {
+        dir('.') {
           sh '''#!/usr/bin/env bash
             set -euo pipefail
 
@@ -295,7 +295,7 @@ ${flagdJson}
 
     stage('Apply or dry-run selected environment') {
       steps {
-        dir('AstronomyShop') {
+        dir('.') {
           sh("""#!/usr/bin/env bash
             set -euo pipefail
 
@@ -320,7 +320,7 @@ ${flagdJson}
         not { expression { params.DRY_RUN } }
       }
       steps {
-        dir('AstronomyShop') {
+        dir('.') {
           sh '''#!/usr/bin/env bash
             set -euo pipefail
 
@@ -353,7 +353,7 @@ ${flagdJson}
 
   post {
     always {
-      dir('AstronomyShop') {
+      dir('.') {
         sh 'rm -f deploy/helm/jenkins-generated.yaml'
       }
     }
